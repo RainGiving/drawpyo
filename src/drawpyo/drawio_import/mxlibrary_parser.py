@@ -9,6 +9,7 @@ import zlib
 from typing import Dict, Any, List, Tuple
 import logging
 
+from ..diagram import Edge, Object, Point
 from .drawio_parser import _parse_cells
 from .raw import RawMxCell
 
@@ -232,3 +233,119 @@ def load_mxlibrary(file_path_or_url: str) -> Dict[str, Dict[str, Any]]:
         raise ValueError(
             f"Unexpected error loading mxlibrary from '{file_path_or_url}': {str(e)}"
         ) from e
+
+
+class _LibraryEdge(Edge):
+    """Keep the original mxGraph style, including options outside the Edge presets."""
+
+    def __init__(self, cell: RawMxCell, parent: Object, **kwargs: Any):
+        super().__init__(label=cell.value, **kwargs)
+        self._library_style = cell.style or ""
+        # The XML parent owns the coordinate system, not a child vertex.
+        self._xml_parent = parent
+        geo = cell.geometry
+        if geo:
+            self.label_position, self.label_offset = geo.x, geo.y
+            self.geometry.width, self.geometry.height = geo.width, geo.height
+            self.geometry.relative = int(geo.relative)
+            for x, y in geo.points:
+                self.add_point(x, y)
+
+    @property
+    def style(self) -> str:
+        return self._library_style
+
+    @property
+    def attributes(self) -> Dict[str, Any]:
+        attrs = super().attributes
+        # Free endpoints use sourcePoint / targetPoint, not a link to the layer.
+        if self.source is None:
+            attrs.pop("source")
+        if self.target is None:
+            attrs.pop("target")
+        return attrs
+
+
+def _instantiate_compound(
+    entry: Dict[str, Any], cls: type[Object], **kwargs: Any
+) -> Object:
+    """Build one independent graph, keeping the source IDs only for lookup."""
+    cells = entry["cells"]
+    ids = {c.id for c in cells}
+    roots = [c for c in cells if c.parent not in ids]
+    if not roots:
+        raise ValueError("The library item has no top-level cell")
+    root = roots[0] if len(roots) == 1 and not roots[0].is_edge else None
+    if root and root.geometry and (root.geometry.x or root.geometry.y):
+        # Its offset is part of the drawing, independent of the insertion point.
+        root = None
+    page = kwargs.pop("page", None)
+
+    # Reuse a single group root. Siblings need an enclosing group so callers
+    # can move the whole icon or attach an external edge to it.
+    kwargs.setdefault("width", entry["width"])
+    kwargs.setdefault("height", entry["height"])
+    kwargs.setdefault("baseStyle", (root.style or "").rstrip(";") if root else "group")
+    kwargs.setdefault("rounded", None)
+    kwargs.setdefault("whiteSpace", None)
+    kwargs.setdefault("value", root.value if root else "")
+    icon = cls(**kwargs)
+    if "line_pattern" not in kwargs:
+        icon.dashed = None
+
+    # A connector may precede its endpoints in the library.
+    vertices: Dict[str, Object] = {}
+    for cell in cells:
+        if cell.is_edge:
+            continue
+        if cell is root:
+            obj = icon
+        else:
+            obj = Object(
+                baseStyle=(cell.style or "").rstrip(";"),
+                value=cell.value or "",
+                rounded=None,
+                whiteSpace=None,
+            )
+            obj.dashed = None
+            if cell.geometry:
+                geo = cell.geometry
+                obj.position_rel_to_parent = (geo.x or 0, geo.y or 0)
+                obj.width, obj.height = geo.width, geo.height
+        if cell.geometry:
+            obj.geometry.relative = cell.geometry.relative
+        obj.connectable = cell.connectable
+        vertices[cell.id] = obj
+
+    # Keep the drawing order, including edges and wrapped cells.
+    icon._library_parts = []
+    for cell in cells:
+        parent = vertices.get(cell.parent, icon)
+        if cell.is_edge:
+            for ref in (cell.source, cell.target):
+                if ref is not None and ref not in vertices:
+                    raise ValueError(
+                        f"Unknown endpoint '{ref}' for library edge '{cell.id}'"
+                    )
+            part = _LibraryEdge(
+                cell,
+                parent,
+                source=vertices.get(cell.source),
+                target=vertices.get(cell.target),
+            )
+        else:
+            part = vertices[cell.id]
+            if cell is not root:
+                parent.add_object(part)
+        if cell.geometry:
+            for name, (x, y) in cell.geometry.named_points.items():
+                part.geometry.named_points.append(Point(x=x, y=y, as_attribute=name))
+        for name in ("object_attributes", "user_object_attributes"):
+            attrs = getattr(cell, name).copy()
+            attrs.pop("id", None)
+            getattr(part, name).update(attrs)
+        if part is not icon:
+            icon._library_parts.append(part)
+
+    icon.page = page
+    return icon

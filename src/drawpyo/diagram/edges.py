@@ -653,6 +653,9 @@ class EdgeGeometry(DiagramBase):
 
         self.relative: int = kwargs.get("relative", 1)
         self.points: List[Point] = kwargs.get("points", [])
+        self.named_points: List[Point] = []
+        self.width = kwargs.get("width")
+        self.height = kwargs.get("height")
         self.as_attribute: str = kwargs.get("as_attribute", "geometry")
 
     def add_point(self, x: int, y: int) -> None:
@@ -670,21 +673,21 @@ class EdgeGeometry(DiagramBase):
             "x": self.x,
             "y": self.y,
             "relative": self.relative,
+            "width": self.width,
+            "height": self.height,
             "as": self.as_attribute,
         }
 
     @property
     def xml(self) -> str:
-        if len(self.points) == 0:
+        if not self.points and not self.named_points:
             return self.xml_open_tag[:-1] + " />"
-        else:
-            return (
-                self.xml_open_tag
-                + '\n<Array as="points">\n'
-                + "\n".join([pnt.xml for pnt in self.points])
-                + "\n</Array>\n"
-                + self.xml_close_tag
-            )
+        children = [point.xml for point in self.named_points]
+        if self.points:
+            children.append('<Array as="points">')
+            children.extend(point.xml for point in self.points)
+            children.append("</Array>")
+        return "\n".join([self.xml_open_tag, *children, self.xml_close_tag])
 
 
 class EdgeLabel(DiagramBase):
@@ -710,10 +713,11 @@ class Point(DiagramBase):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self.xml_class: str = "mxPoint"
+        self.as_attribute = kwargs.get("as_attribute")
 
         self.x: int = kwargs.get("x", 0)
         self.y: int = kwargs.get("y", 0)
 
     @property
-    def attributes(self) -> Dict[str, int]:
-        return {"x": self.x, "y": self.y}
+    def attributes(self) -> Dict[str, Any]:
+        return {"x": self.x, "y": self.y, "as": self.as_attribute}

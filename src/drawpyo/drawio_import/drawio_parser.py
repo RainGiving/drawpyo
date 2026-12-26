@@ -111,6 +111,7 @@ def _build_raw_cell(
         is_edge=cell_elem.get("edge") == "1",
         source=cell_elem.get("source"),
         target=cell_elem.get("target"),
+        connectable=cell_elem.get("connectable"),
     )
 
     geo_elem = cell_elem.find("mxGeometry")
@@ -120,10 +121,10 @@ def _build_raw_cell(
         points_array = geo_elem.find("Array[@as='points']")
         if points_array is not None:
             for point_elem in points_array.findall("mxPoint"):
-                x = point_elem.get("x")
-                y = point_elem.get("y")
-                if x is not None and y is not None:
-                    points.append((float(x), float(y)))
+                # Draw.io omits coordinates whose value is zero.
+                points.append(
+                    (float(point_elem.get("x", 0)), float(point_elem.get("y", 0)))
+                )
 
         cell.geometry = RawGeometry(
             x=float(geo_elem.get("x")) if geo_elem.get("x") else None,
@@ -132,6 +133,10 @@ def _build_raw_cell(
             height=(float(geo_elem.get("height")) if geo_elem.get("height") else None),
             relative=geo_elem.get("relative") == "1",
             points=points,
+            named_points={
+                p.attrib["as"]: (float(p.get("x", 0)), float(p.get("y", 0)))
+                for p in geo_elem.findall("mxPoint[@as]")
+            },
         )
 
     return cell
@@ -209,30 +214,27 @@ def _parse_pages(
 def _parse_cells(root: ET.Element) -> Dict[str, RawMxCell]:
     cells: Dict[str, RawMxCell] = {}
 
-    for wrapper_tag in ("object", "UserObject"):
-        for wrapper_elem in root.findall(f".//{wrapper_tag}"):
-            cell_elem = wrapper_elem.find("mxCell")
-            if cell_elem is None:
-                continue
-
-            wrapper_attrs = dict(wrapper_elem.attrib)
-            cell_id = cell_elem.get("id") or wrapper_attrs.get("id")
-            cell = _build_raw_cell(cell_elem, cell_id_override=cell_id)
-            if cell is None:
-                continue
-
-            if wrapper_tag == "UserObject":
-                cell.user_object_attributes = wrapper_attrs
-            else:
-                cell.object_attributes = wrapper_attrs
-
-            cells[cell.id] = cell
-
+    # mxGraph uses document order for stacking. Look up wrappers without
+    # moving their cells ahead of the unwrapped ones.
+    wrappers = {
+        child: wrapper
+        for wrapper in root.iter()
+        if wrapper.tag in ("object", "UserObject")
+        for child in wrapper.findall("mxCell")
+    }
     for cell_elem in root.findall(".//mxCell"):
-        cell = _build_raw_cell(cell_elem)
+        wrapper = wrappers.get(cell_elem)
+        cell_id = cell_elem.get("id")
+        if wrapper is not None:
+            cell_id = cell_id or wrapper.get("id")
+        cell = _build_raw_cell(cell_elem, cell_id_override=cell_id)
         if cell is None or cell.id in cells:
             continue
-
+        if wrapper is not None:
+            if wrapper.tag == "UserObject":
+                cell.user_object_attributes = dict(wrapper.attrib)
+            else:
+                cell.object_attributes = dict(wrapper.attrib)
         cells[cell.id] = cell
 
     # Link parent -> children (required for nested objects)

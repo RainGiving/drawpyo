@@ -98,6 +98,9 @@ class Page:
     def add_object(self, obj: Any) -> None:
         if obj not in self.objects:
             self.objects.append(obj)
+            # A compound library item can be created before it has a page.
+            for part in getattr(obj, "_library_parts", ()):
+                part.page = self
 
     def remove_object(self, obj: Any) -> None:
         self.objects.remove(obj)
