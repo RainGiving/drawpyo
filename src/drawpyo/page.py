@@ -104,6 +104,9 @@ class Page:
 
     def remove_object(self, obj: Any) -> None:
         self.objects.remove(obj)
+        for part in getattr(obj, "_library_parts", ()):
+            if part in self.objects:
+                self.objects.remove(part)
 
     @property
     def name(self) -> str:

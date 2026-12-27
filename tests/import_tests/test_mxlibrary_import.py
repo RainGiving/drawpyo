@@ -534,6 +534,39 @@ class TestMultiCellItems:
         assert second.children[0].width == 30
         assert shapes["Multi"]["cells"][1].geometry.width == 30
 
+    def test_remove_compound_includes_internal_cells_and_edges(self):
+        shapes, errors = parse_mxlibrary(self._library(self.GRAPH_XML))
+        assert not errors
+        page = drawpyo.Page()
+        drawpyo.diagram.object_from_library(shapes, "Multi", page=page)
+        before = page.xml
+        icon = drawpyo.diagram.object_from_library(shapes, "Multi", page=page)
+
+        page.remove_object(icon)
+
+        assert page.xml == before
+
+    @pytest.mark.parametrize("tag", ["object", "UserObject"])
+    @pytest.mark.parametrize("value", ["A & B", ""])
+    def test_wrapped_root_value_override(self, tag, value):
+        xml = (
+            f'<{tag} id="2" label="Original" custom="keep">'
+            f'<mxCell vertex="1" parent="1" style="group;"/></{tag}>'
+            '<object id="3" label="Child">'
+            '<mxCell vertex="1" parent="2" style="ellipse;"/></object>'
+        )
+        shapes, errors = parse_mxlibrary(self._library(xml))
+        assert not errors
+        icon = drawpyo.diagram.object_from_library(shapes, "Multi", value=value)
+        wrapper = ET.fromstring(icon.xml)
+        assert wrapper.tag == tag
+        assert wrapper.get("label") == value
+        assert wrapper.get("custom") == "keep"
+        assert ET.fromstring(icon.children[0].xml).get("label") == "Child"
+
+        original = drawpyo.diagram.object_from_library(shapes, "Multi")
+        assert ET.fromstring(original.xml).get("label") == "Original"
+
     def test_multiple_roots_keep_stencils_and_relative_geometry(self, monkeypatch):
         from drawpyo.diagram.objects import base_libraries
 

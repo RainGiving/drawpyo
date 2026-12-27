@@ -288,6 +288,7 @@ def _instantiate_compound(
     kwargs.setdefault("baseStyle", (root.style or "").rstrip(";") if root else "group")
     kwargs.setdefault("rounded", None)
     kwargs.setdefault("whiteSpace", None)
+    value_overridden = "value" in kwargs
     kwargs.setdefault("value", root.value if root else "")
     icon = cls(**kwargs)
     if "line_pattern" not in kwargs:
@@ -343,6 +344,8 @@ def _instantiate_compound(
         for name in ("object_attributes", "user_object_attributes"):
             attrs = getattr(cell, name).copy()
             attrs.pop("id", None)
+            if cell is root and value_overridden and "label" in attrs:
+                attrs["label"] = icon.value
             getattr(part, name).update(attrs)
         if part is not icon:
             icon._library_parts.append(part)
