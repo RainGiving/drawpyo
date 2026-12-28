@@ -615,6 +615,54 @@ class TestMultiCellItems:
         wrapped = next(c for c in shapes["Multi"]["cells"] if c.id == "4")
         assert wrapped.user_object_attributes["id"] == "4"
 
+    def test_compound_style_overrides_apply_only_to_the_root(self):
+        xml = self.GRAPH_XML.replace('id="2"', 'id="2" connectable="0"')
+        shapes, errors = parse_mxlibrary(self._library(xml))
+        assert not errors
+        parent = drawpyo.diagram.Object()
+        icon = drawpyo.diagram.object_from_library(
+            shapes,
+            "Multi",
+            parent=parent,
+            strokeWidth=3,
+            fontSize=18,
+            rotation=90,
+            dashed=True,
+            connectable="1",
+        )
+        assert parent.children == [icon]
+        cell = ET.fromstring(icon.xml)
+        assert cell.get("connectable") == "1"
+        style = cell.get("style").split(";")
+        assert "strokeWidth=3" in style
+        assert "fontSize=18" in style
+        assert "rotation=90" in style
+        assert "dashed=1" in style
+        assert icon.children[0].style == "shape=stencil(aaa);"
+        original = drawpyo.diagram.object_from_library(shapes, "Multi")
+        assert original.connectable == "0"
+        assert original.style == "shape=mxgraph.group;"
+
+    @pytest.mark.parametrize("wrapper", ["object", "UserObject"])
+    @pytest.mark.parametrize("option", ["tooltip", "tag"])
+    def test_wrapped_root_keeps_metadata(self, wrapper, option):
+        xml = (
+            f'<{wrapper} id="2" label="Original" custom="keep" tags="old" tooltip="tip">'
+            f'<mxCell vertex="1" parent="1" style="group;"/></{wrapper}>'
+            '<mxCell id="3" vertex="1" parent="2" style="ellipse;"/>'
+        )
+        shapes, errors = parse_mxlibrary(self._library(xml))
+        assert not errors
+        icon = drawpyo.diagram.object_from_library(shapes, "Multi", **{option: "A & B"})
+        saved = ET.fromstring(icon.xml)
+        assert saved.tag == wrapper
+        assert saved.get("id") == str(icon.id)
+        assert saved.get("label") == "Original"
+        assert saved.get("custom") == "keep"
+        assert saved.get("tags") == ("A & B" if option == "tag" else "old")
+        assert saved.get("tooltip") == ("A & B" if option == "tooltip" else "tip")
+        assert saved.find("mxCell").get("id") is None
+
     def test_edge_label_waypoints_and_free_endpoint(self):
         xml = (
             '<mxCell id="3" edge="1" source="2" parent="1" value="A &amp;amp; B" '
@@ -663,10 +711,15 @@ class TestMultiCellItems:
         shapes, errors = parse_mxlibrary(self._library(xml))
         assert not errors
         page = drawpyo.Page()
+        parent = drawpyo.diagram.Object(page=page)
+        sibling = drawpyo.diagram.Object(parent=parent, page=page)
         before = list(page.objects)
         with pytest.raises(ValueError, match="missing"):
-            drawpyo.diagram.object_from_library(shapes, "Multi", page=page)
+            drawpyo.diagram.object_from_library(
+                shapes, "Multi", page=page, parent=parent
+            )
         assert page.objects == before
+        assert parent.children == [sibling]
 
     def test_cells_not_leaked_into_object_style(self):
         from drawpyo.diagram.objects import object_from_library

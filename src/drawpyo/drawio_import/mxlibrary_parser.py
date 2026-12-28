@@ -275,6 +275,15 @@ def _instantiate_compound(
     roots = [c for c in cells if c.parent not in ids]
     if not roots:
         raise ValueError("The library item has no top-level cell")
+    # Constructing the icon can attach it to an existing parent.
+    vertex_ids = {cell.id for cell in cells if not cell.is_edge}
+    for cell in cells:
+        if cell.is_edge:
+            for ref in (cell.source, cell.target):
+                if ref is not None and ref not in vertex_ids:
+                    raise ValueError(
+                        f"Unknown endpoint '{ref}' for library edge '{cell.id}'"
+                    )
     root = roots[0] if len(roots) == 1 and not roots[0].is_edge else None
     if root and root.geometry and (root.geometry.x or root.geometry.y):
         # Its offset is part of the drawing, independent of the insertion point.
@@ -288,11 +297,23 @@ def _instantiate_compound(
     kwargs.setdefault("baseStyle", (root.style or "").rstrip(";") if root else "group")
     kwargs.setdefault("rounded", None)
     kwargs.setdefault("whiteSpace", None)
+    if root:
+        kwargs.setdefault("connectable", root.connectable)
     value_overridden = "value" in kwargs
     kwargs.setdefault("value", root.value if root else "")
     icon = cls(**kwargs)
     if "line_pattern" not in kwargs:
         icon.dashed = None
+    # Keep arbitrary draw.io styles without reapplying constructor arguments
+    # such as parent, which would register the same child twice.
+    icon.apply_attribute_dict(
+        {
+            key: value
+            for key, value in kwargs.items()
+            if key in ("dashed", "dashPattern")
+            or (key != "gradient" and not hasattr(icon, key))
+        }
+    )
 
     # A connector may precede its endpoints in the library.
     vertices: Dict[str, Object] = {}
@@ -309,13 +330,13 @@ def _instantiate_compound(
                 whiteSpace=None,
             )
             obj.dashed = None
+            obj.connectable = cell.connectable
             if cell.geometry:
                 geo = cell.geometry
                 obj.position_rel_to_parent = (geo.x or 0, geo.y or 0)
                 obj.width, obj.height = geo.width, geo.height
         if cell.geometry:
             obj.geometry.relative = cell.geometry.relative
-        obj.connectable = cell.connectable
         vertices[cell.id] = obj
 
     # Keep the drawing order, including edges and wrapped cells.
@@ -323,11 +344,6 @@ def _instantiate_compound(
     for cell in cells:
         parent = vertices.get(cell.parent, icon)
         if cell.is_edge:
-            for ref in (cell.source, cell.target):
-                if ref is not None and ref not in vertices:
-                    raise ValueError(
-                        f"Unknown endpoint '{ref}' for library edge '{cell.id}'"
-                    )
             part = _LibraryEdge(
                 cell,
                 parent,

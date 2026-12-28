@@ -368,12 +368,16 @@ class Object(DiagramBase):
             )
 
     @property
+    def _needs_user_object(self) -> bool:
+        return super()._needs_user_object and not (
+            self.object_attributes or self.user_object_attributes
+        )
+
+    @property
     def attributes(self) -> Dict[str, Any]:
         id_value = self.id
         value_value = self.value
-        if not (self.tag or self.tooltip) and (
-            self.object_attributes or self.user_object_attributes
-        ):
+        if self.object_attributes or self.user_object_attributes:
             id_value = None
             value_value = None
         return {
@@ -733,8 +737,6 @@ class Object(DiagramBase):
         tag: str = (
             self.xml_open_tag + "\n  " + self.geometry.xml + "\n" + self.xml_close_tag
         )
-        if self.tag or self.tooltip:
-            return tag
         wrapper_tag = None
         wrapper_attrs = None
         if self.user_object_attributes:
@@ -754,6 +756,10 @@ class Object(DiagramBase):
 
     def _wrapper_open_tag(self, tag: str, attrs: Dict[str, str]) -> str:
         attrs = {k: v for k, v in attrs.items() if v is not None}
+        if self.tag:
+            attrs["tags"] = self.tag
+        if self.tooltip:
+            attrs["tooltip"] = self.tooltip
         if "label" not in attrs and self.value is not None:
             attrs["label"] = self.value
         if "id" not in attrs:
